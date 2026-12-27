@@ -156,7 +156,7 @@ ENVS_DIR="$CAC_DIR/envs"
 if [[ -f "$CAC_DIR/stopped" ]]; then
     _real=$(tr -d '[:space:]' < "$CAC_DIR/real_claude" 2>/dev/null || true)
     [[ -x "$_real" ]] && exec "$_real" "$@"
-    echo "[cac] error: real claude not found, reinstall with 'npm i -g claude-cac'" >&2; exit 1
+    echo "[cac] error: real claude not found, reinstall with 'npm i -g @robindong/cac'" >&2; exit 1
 fi
 
 # read current environment

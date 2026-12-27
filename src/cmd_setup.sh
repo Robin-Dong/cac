@@ -6,7 +6,7 @@ _ensure_initialized() {
 
     # Always sync JS hooks + dns-guard (they update with cac versions)
     # Find the real package directory — npm creates symlinks:
-    #   ~/.nvm/.../bin/cac → ../lib/node_modules/claude-cac/cac
+    #   ~/.nvm/.../bin/cac → ../lib/node_modules/@robindong/cac/cac
     # relay.js and fingerprint-hook.js live alongside the real cac script
     local _self_dir=""
     local _cac_bin; _cac_bin="$(command -v cac 2>/dev/null || true)"

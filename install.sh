@@ -2,7 +2,7 @@
 # install.sh — cac 一键安装脚本
 set -euo pipefail
 
-REPO="https://raw.githubusercontent.com/nmhjklnm/cac/master"
+REPO="https://raw.githubusercontent.com/Robin-Dong/cac/master"
 BIN_DIR="$HOME/bin"
 
 # 颜色
@@ -17,9 +17,9 @@ echo
 if command -v cac &>/dev/null; then
     local_cac=$(command -v cac)
     if [[ "$local_cac" == *"node_modules"* ]] || [[ -f "$(dirname "$local_cac" 2>/dev/null)/package.json" ]]; then
-        red "⚠ 检测到已通过 npm 安装 claude-cac，请勿同时使用两种安装方式！"
+        red "⚠ 检测到已通过 npm 安装 @robindong/cac，请勿同时使用两种安装方式！"
         echo "  如需切换到 bash 安装，请先执行："
-        echo "    npm uninstall -g claude-cac"
+        echo "    npm uninstall -g @robindong/cac"
         exit 1
     fi
 fi

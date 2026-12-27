@@ -39,7 +39,7 @@ cmd_delete() {
         echo "  ✓ cleared all cac data and config"
         echo
         echo "to fully uninstall the cac command, run:"
-        echo "  npm uninstall -g claude-cac"
+        echo "  npm uninstall -g @robindong/cac"
     else
         if [[ -f "$HOME/bin/cac" ]]; then
             rm -f "$HOME/bin/cac"

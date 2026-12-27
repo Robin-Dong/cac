@@ -36,7 +36,7 @@ _dk_init() {
   docker_dir=$(_docker_dir)
   if [[ -z "$docker_dir" ]]; then
     _err "Cannot find docker/ directory. Run from the cac repo, or clone it first."
-    _err "  git clone https://github.com/nmhjklnm/cac.git && cd cac"
+    _err "  git clone https://github.com/Robin-Dong/cac.git && cd cac"
     return 1
   fi
   _dk_env_file="${docker_dir}/.env"

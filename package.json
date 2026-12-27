@@ -1,7 +1,7 @@
 {
-  "name": "claude-cac",
+  "name": "@robindong/cac",
   "version": "1.5.7",
-  "description": "Isolate, protect, and manage your Claude Code — versions, environments, identity, and proxy.",
+  "description": "Isolate, protect, and manage your Claude Code \u2014 versions, environments, identity, and proxy.",
   "bin": {
     "cac": "cac"
   },
@@ -34,11 +34,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/nmhjklnm/cac.git"
+    "url": "git+https://github.com/Robin-Dong/cac.git"
   },
-  "homepage": "https://cac.nextmind.space/docs",
+  "homepage": "https://github.com/Robin-Dong/cac#readme",
   "bugs": {
-    "url": "https://github.com/nmhjklnm/cac/issues"
+    "url": "https://github.com/Robin-Dong/cac/issues"
   },
   "os": [
     "darwin",
@@ -47,5 +47,9 @@
   ],
   "engines": {
     "node": ">=14.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   }
 }

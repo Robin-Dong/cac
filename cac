@@ -1199,7 +1199,7 @@ ENVS_DIR="$CAC_DIR/envs"
 if [[ -f "$CAC_DIR/stopped" ]]; then
     _real=$(tr -d '[:space:]' < "$CAC_DIR/real_claude" 2>/dev/null || true)
     [[ -x "$_real" ]] && exec "$_real" "$@"
-    echo "[cac] error: real claude not found, reinstall with 'npm i -g claude-cac'" >&2; exit 1
+    echo "[cac] error: real claude not found, reinstall with 'npm i -g @robindong/cac'" >&2; exit 1
 fi
 
 # read current environment
@@ -1721,7 +1721,7 @@ _ensure_initialized() {
 
     # Always sync JS hooks + dns-guard (they update with cac versions)
     # Find the real package directory — npm creates symlinks:
-    #   ~/.nvm/.../bin/cac → ../lib/node_modules/claude-cac/cac
+    #   ~/.nvm/.../bin/cac → ../lib/node_modules/@robindong/cac/cac
     # relay.js and fingerprint-hook.js live alongside the real cac script
     local _self_dir=""
     local _cac_bin; _cac_bin="$(command -v cac 2>/dev/null || true)"
@@ -2314,7 +2314,7 @@ _relay_start() {
     [[ -z "$proxy" ]] && return 1
 
     local relay_js="$CAC_DIR/relay.js"
-    [[ -f "$relay_js" ]] || { echo "error: relay.js not found, reinstall with 'npm i -g claude-cac'" >&2; return 1; }
+    [[ -f "$relay_js" ]] || { echo "error: relay.js not found, reinstall with 'npm i -g @robindong/cac'" >&2; return 1; }
 
     # find available port (17890-17999)
     local port=17890
@@ -3063,7 +3063,7 @@ cmd_claude() {
 # ━━━ cmd_self.sh ━━━
 # ── cmd: self (cac self-management, like "uv self") ──────────────
 
-_SELF_REPO="https://raw.githubusercontent.com/nmhjklnm/cac/master"
+_SELF_REPO="https://raw.githubusercontent.com/Robin-Dong/cac/master"
 
 _self_cmd_update() {
     local method; method=$(_install_method)
@@ -3074,7 +3074,7 @@ _self_cmd_update() {
     case "$method" in
         npm)
             echo "  Install method: $(_cyan "npm")"
-            npm update -g claude-cac 2>&1 || _die "npm update failed"
+            npm update -g @robindong/cac 2>&1 || _die "npm update failed"
             ;;
         bash)
             echo "  Install method: $(_cyan "bash")"
@@ -3153,7 +3153,7 @@ _dk_init() {
   docker_dir=$(_docker_dir)
   if [[ -z "$docker_dir" ]]; then
     _err "Cannot find docker/ directory. Run from the cac repo, or clone it first."
-    _err "  git clone https://github.com/nmhjklnm/cac.git && cd cac"
+    _err "  git clone https://github.com/Robin-Dong/cac.git && cd cac"
     return 1
   fi
   _dk_env_file="${docker_dir}/.env"
@@ -3673,7 +3673,7 @@ cmd_delete() {
         echo "  ✓ cleared all cac data and config"
         echo
         echo "to fully uninstall the cac command, run:"
-        echo "  npm uninstall -g claude-cac"
+        echo "  npm uninstall -g @robindong/cac"
     else
         if [[ -f "$HOME/bin/cac" ]]; then
             rm -f "$HOME/bin/cac"

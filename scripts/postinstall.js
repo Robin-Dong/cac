@@ -111,7 +111,7 @@ if (home) {
 
 console.log([
   '',
-  '  claude-cac installed successfully',
+  '  @robindong/cac installed successfully',
   '',
   '  Quick start:',
   '    cac env create <name> [-p <proxy>]   Create an isolated environment',

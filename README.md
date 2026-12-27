@@ -12,8 +12,8 @@
 
 **[中文](#中文) | [English](#english) | [:book: Docs](https://cac.nextmind.space/docs)**
 
-[![npm version](https://img.shields.io/npm/v/claude-cac.svg)](https://www.npmjs.com/package/claude-cac)
-[![GitHub stars](https://img.shields.io/github/stars/nmhjklnm/cac?style=social)](https://github.com/nmhjklnm/cac)
+[![npm version](https://img.shields.io/npm/v/@robindong/cac.svg)](https://www.npmjs.com/package/@robindong/cac)
+[![GitHub stars](https://img.shields.io/github/stars/Robin-Dong/cac?style=social)](https://github.com/Robin-Dong/cac)
 [![Docs](https://img.shields.io/badge/Docs-cac.nextmind.space-D97706.svg)](https://cac.nextmind.space/docs)
 [![Telegram](https://img.shields.io/badge/Telegram-Community-2CA5E0?logo=telegram)](https://t.me/claudecodecloak)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -57,10 +57,10 @@
 
 ```bash
 # npm（推荐）
-npm install -g claude-cac
+npm install -g @robindong/cac
 
 # 或手动安装
-curl -fsSL https://raw.githubusercontent.com/nmhjklnm/cac/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Robin-Dong/cac/master/install.sh | bash
 ```
 
 ### 快速上手
@@ -257,10 +257,10 @@ cac docker port 6287 # 端口转发
 
 ```bash
 # npm (recommended)
-npm install -g claude-cac
+npm install -g @robindong/cac
 
 # or manual
-curl -fsSL https://raw.githubusercontent.com/nmhjklnm/cac/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Robin-Dong/cac/master/install.sh | bash
 ```
 
 ### Quick start
