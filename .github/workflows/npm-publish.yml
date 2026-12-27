@@ -3,46 +3,49 @@ name: Publish to npm
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   publish:
+    if: github.repository == 'Robin-Dong/cac'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
-          registry-url: "https://registry.npmjs.org"
-
-      - name: Set version from tag
+          node-version: "24"
+      - name: Prepare tagged release
+        if: github.event_name == 'push'
+        shell: bash
         run: |
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          CURRENT_VERSION=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
-          if [[ "$CURRENT_VERSION" != "$VERSION" ]]; then
-            npm version "$VERSION" --no-git-tag-version
-          else
-            echo "package.json already at $VERSION"
-          fi
-          CURRENT_CAC_VERSION=$(grep -E '^CAC_VERSION=' src/utils.sh | cut -d'"' -f2)
-          if [[ "$CURRENT_CAC_VERSION" != "$VERSION" ]]; then
-            sed -i "s/^CAC_VERSION=.*/CAC_VERSION=\"$VERSION\"/" src/utils.sh
-          else
-            echo "src/utils.sh already at $VERSION"
-          fi
-
-      - name: Build
-        run: bash build.sh
-
-      - name: Publish
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/master
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+          version="${GITHUB_REF_NAME#v}"
+          npm version "$version" --allow-same-version --no-git-tag-version --ignore-scripts
+          sed -i "s/^CAC_VERSION=.*/CAC_VERSION=\"$version\"/" src/utils.sh
+      - name: Build and test
         run: |
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          if [[ "$VERSION" == *-* ]]; then
-            npm publish --tag beta
-          else
-            npm publish
-          fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          bash build.sh
+          bash -n cac
+          node --check relay.js
+          bash scripts/test-socks5h-probes.sh
+          bash scripts/test-claude-trace.sh
+          python3 scripts/test-exit-guard.py
+          test "$(node -p 'require("./package.json").name')" = '@robindong/cac'
+          npm pack --dry-run
+      - name: Publish with npm trusted publishing
+        if: github.event_name == 'push'
+        run: |
+          channel=latest
+          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then channel=beta; fi
+          npm publish --access public --tag "$channel"
