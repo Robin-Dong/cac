@@ -1,11 +1,19 @@
 # ── cmd: env (environment management, like "uv venv") ────────────
 
+_validate_exit_ip() {
+    [[ -n "$2" ]] || _die "exit-ip requires a configured proxy"
+    node -e 'const ip=process.argv[1]; process.exit(!ip.includes("%") && require("net").isIP(ip) ? 0 : 1)' -- "$1" || _die "invalid exit IP"
+    grep -q 'function refreshGuard' "$CAC_DIR/relay.js" || _die "install the updated relay before setting exit-ip"
+}
+
 _env_cmd_create() {
+    local exit_ip=""
     _require_setup
     local name="" proxy="" claude_ver="" env_type="local" telemetry_mode="" clone_source="" clone_link=true persona=""
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            --exit-ip) [[ $# -ge 2 && -n "${2:-}" ]] || _die "--exit-ip requires a value"; exit_ip="$2"; shift 2 ;;
             -p|--proxy)  [[ $# -ge 2 ]] || _die "$1 requires a value"; proxy="$2"; shift 2 ;;
             -c|--claude) [[ $# -ge 2 ]] || _die "$1 requires a value"; claude_ver="$2"; shift 2 ;;
             --type)      [[ $# -ge 2 ]] || _die "$1 requires a value"; env_type="$2"; shift 2 ;;
@@ -54,6 +62,8 @@ _env_cmd_create() {
         fi
     fi
 
+    [[ -z "$exit_ip" ]] || _validate_exit_ip "$exit_ip" "$proxy_url"
+
     # Geo-detect timezone (single request via proxy)
     local tz="America/New_York" lang="en_US.UTF-8"
     if [[ -n "$proxy_url" ]]; then
@@ -93,6 +103,7 @@ _env_cmd_create() {
     fi
 
     mkdir -p "$env_dir"
+    [[ -n "$exit_ip" ]] && echo "$exit_ip" > "$env_dir/exit_ip"
     [[ -n "$proxy_url" ]] && echo "$proxy_url" > "$env_dir/proxy"
     echo "$(_new_uuid)"       > "$env_dir/uuid"
     touch "$env_dir/user_id"
@@ -182,7 +193,10 @@ MERGE_EOF
 
     _generate_client_cert "$name" >/dev/null 2>&1 || true
 
-    # Auto-activate
+    # Auto-activate. Retire a shared relay when entering or leaving a pinned env.
+    if [[ -n "$exit_ip" || -f "$ENVS_DIR/$(_current_env)/exit_ip" ]]; then
+        _relay_stop 2>/dev/null || true
+    fi
     echo "$name" > "$CAC_DIR/current"
     rm -f "$CAC_DIR/stopped"
     if [[ -d "$env_dir/.claude" ]]; then
@@ -303,12 +317,13 @@ _env_cmd_set() {
     # Parse: cac env set [name] <key> <value|--remove>
     # If first arg is a known key, use current env; otherwise treat as env name
     local name="" key="" value="" remove=false
-    local known_keys="proxy version telemetry persona"
+    local known_keys="proxy exit-ip version telemetry persona"
 
     if [[ $# -lt 1 ]] || [[ "${1:-}" == "-h" ]] || [[ "${1:-}" == "--help" ]] || [[ "${1:-}" == "help" ]]; then
         echo
         echo "  $(_bold "cac env set") — modify environment configuration"
         echo
+        echo "    $(_green "set") [name] exit-ip <IP|--remove>           Lock Claude API exit IP"
         echo "    $(_green "set") [name] proxy <url>                       Set proxy"
         echo "    $(_green "set") [name] proxy --remove                  Remove proxy"
         echo "    $(_green "set") [name] version <ver|latest>            Change Claude version"
@@ -344,7 +359,27 @@ _env_cmd_set() {
     fi
 
     case "$key" in
+        exit-ip)
+            if [[ "$remove" == true ]]; then
+                rm -f "$env_dir/exit_ip"
+                echo "Exit IP lock removed for $name"
+            else
+                _validate_exit_ip "$value" "$(_read "$env_dir/proxy" "")"
+                local tmp; tmp=$(mktemp "$env_dir/.exit_ip.XXXXXX")
+                printf '%s\n' "$value" > "$tmp"
+                mv "$tmp" "$env_dir/exit_ip"
+                if [[ "$name" == "$(_current_env)" ]] && _relay_is_running &&
+                   [[ "$(_read "$CAC_DIR/relay.pid.guard" "")" != "$(_read "$CAC_DIR/relay.pid" "")" ]]; then
+                    _relay_stop
+                    _relay_start "$name" || _die "relay unavailable, relaunch Claude"
+                fi
+                echo "Expected Claude API exit IP for $name: $value"
+            fi
+            ;;
         proxy)
+            if [[ "$remove" == true && -f "$env_dir/exit_ip" ]]; then
+                _die "remove exit-ip before removing the proxy"
+            fi
             if [[ "$remove" == "true" ]]; then
                 rm -f "$env_dir/proxy"
                 echo "$(_green_bold "Removed") proxy from $(_bold "$name")"
@@ -398,7 +433,7 @@ _env_cmd_set() {
             fi
             ;;
         *)
-            _die "unknown key '$key' — use proxy, version, telemetry, or persona"
+            _die "unknown key '$key' — use proxy, exit-ip, version, telemetry, or persona"
             ;;
     esac
 }
@@ -424,11 +459,11 @@ cmd_env() {
             echo
             echo "  $(_bold "cac env") — environment management"
             echo
-            echo "    $(_green "create") <name> [-p proxy] [-c ver] [--clone [source]] [--no-link] [--telemetry mode] [--persona preset]"
+            echo "    $(_green "create") <name> [-p proxy] [--exit-ip IP] [-c ver] [--clone [source]] [--no-link] [--telemetry mode] [--persona preset]"
             echo "                             Create isolated environment (auto-activates)"
             echo "                             --clone inherits commands/hooks/skills/plugins; --no-link copies instead of symlink"
             echo "    $(_green "set") [name] <key> <value>        Modify environment"
-            echo "                             proxy, version, telemetry, or persona"
+            echo "                             proxy, exit-ip, version, telemetry, or persona"
             echo "    $(_green "ls")              List all environments"
             echo "    $(_green "rm") <name>       Remove an environment"
             echo "    $(_green "check")           Verify current environment"

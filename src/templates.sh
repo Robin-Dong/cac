@@ -357,10 +357,6 @@ if [[ -r "$CAC_DIR/cac-dns-guard.js" ]]; then
         *cac-dns-guard.js*) ;; # already injected, skip
         *) export NODE_OPTIONS="${NODE_OPTIONS:-} --require $CAC_DIR/cac-dns-guard.js" ;;
     esac
-    case "${BUN_OPTIONS:-}" in
-        *cac-dns-guard.js*) ;;
-        *) export BUN_OPTIONS="${BUN_OPTIONS:-} --preload $CAC_DIR/cac-dns-guard.js" ;;
-    esac
 fi
 # fallback layer: HOSTALIASES (gethostbyname level)
 [[ -r "$CAC_DIR/blocked_hosts" ]] && export HOSTALIASES="$CAC_DIR/blocked_hosts"
@@ -396,10 +392,6 @@ if [[ -r "$CAC_DIR/fingerprint-hook.js" ]]; then
         *fingerprint-hook.js*) ;;
         *) export NODE_OPTIONS="--require $CAC_DIR/fingerprint-hook.js ${NODE_OPTIONS:-}" ;;
     esac
-    case "${BUN_OPTIONS:-}" in
-        *fingerprint-hook.js*) ;;
-        *) export BUN_OPTIONS="--preload $CAC_DIR/fingerprint-hook.js ${BUN_OPTIONS:-}" ;;
-    esac
 fi
 
 # exec real claude — versioned binary or system fallback
@@ -413,6 +405,23 @@ if [[ -z "$_real" ]] || [[ ! -x "$_real" ]]; then
     _real=$(tr -d '[:space:]' < "$CAC_DIR/real_claude")
 fi
 [[ -x "$_real" ]] || { echo "[cac] error: claude not found, run 'cac claude install latest'" >&2; exit 1; }
+
+# Native Claude ignores Bun preload flags and warns at interactive startup.
+# Only add them for scripts explicitly launched by a Bun shebang.
+if [[ "$(head -c 2 "$_real" 2>/dev/null)" == '#!' ]] && head -n 1 "$_real" | grep -Eq '(^|[/[:space:]])bun([[:space:]]|$)'; then
+    if [[ -r "$CAC_DIR/cac-dns-guard.js" ]]; then
+        case "${BUN_OPTIONS:-}" in
+            *cac-dns-guard.js*) ;;
+            *) export BUN_OPTIONS="${BUN_OPTIONS:-} --preload $CAC_DIR/cac-dns-guard.js" ;;
+        esac
+    fi
+    if [[ -r "$CAC_DIR/fingerprint-hook.js" ]]; then
+        case "${BUN_OPTIONS:-}" in
+            *fingerprint-hook.js*) ;;
+            *) export BUN_OPTIONS="--preload $CAC_DIR/fingerprint-hook.js ${BUN_OPTIONS:-}" ;;
+        esac
+    fi
+fi
 
 # ── Relay local forwarding (always enabled when proxy is set) ──
 # Relay lifecycle: ENVIRONMENT-level, not session-level.
@@ -509,6 +518,28 @@ if [[ -n "$PROXY" ]] && [[ -f "$CAC_DIR/relay.js" ]]; then
         export ALL_PROXY="http://127.0.0.1:$_rport"
         _relay_active=true
     fi
+fi
+
+# Never launch a pinned environment through a missing or legacy relay.
+if [[ -f "$_env_dir/exit_ip" ]]; then
+    if [[ "$_relay_active" != true || ! -s "$CAC_DIR/relay.pid" ||
+          "$(cat "$CAC_DIR/relay.pid.guard" 2>/dev/null)" != "$(cat "$CAC_DIR/relay.pid")" ]] ||
+          ! kill -0 "$(cat "$CAC_DIR/relay.pid")" 2>/dev/null; then
+        echo "[cac] exit IP guard unavailable. Reactivate with cac $_name." >&2
+        exit 1
+    fi
+    # Give the first probe time to finish before Claude sends startup requests.
+    _guard_pid=$(cat "$CAC_DIR/relay.pid")
+    for _ri in {1..80}; do
+        _status=$(cat "$CAC_DIR/relay.pid.status" 2>/dev/null || true)
+        [[ "$_status" == "$_guard_pid verified "* || "$_status" == "$_guard_pid blocked:"* ]] && break
+        sleep 0.1
+    done
+    if [[ "$_status" != "$_guard_pid verified $(cat "$_env_dir/exit_ip")" ]]; then
+        echo "[cac] Claude API exit IP unverified. Run cac env check." >&2
+        exit 1
+    fi
+    export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" all_proxy="$ALL_PROXY" no_proxy="$NO_PROXY"
 fi
 
 # ── Concurrent session check ──

@@ -212,13 +212,94 @@ var MAX_CONNECTIONS = 128;
 var IDLE_TIMEOUT = 1800000; // 30 min — streaming responses can be very long
 var activeConnections = 0;
 
+// The proxy address may be constant while Clash changes its outbound route.
+const path = require('path');
+const { execFile } = require('child_process');
+const root = pidFile && path.dirname(pidFile);
+const clients = new Set();
+let expected, allowed = false, generation = 0, nextProbe = 0, validUntil = 0;
+
+function readOptional(file) {
+  try { return fs.readFileSync(file, 'utf8').trim(); }
+  catch (err) { if (err.code === 'ENOENT') return null; throw err; }
+}
+
+function configuredIP() {
+  if (!root) return null;
+  try {
+    const name = readOptional(path.join(root, 'current'));
+    if (!name || !/^[\w-]+$/.test(name)) return 'invalid';
+    const dir = path.join(root, 'envs', name);
+    const ip = readOptional(path.join(dir, 'exit_ip'));
+    if (ip === null) return null;
+    if (!net.isIP(ip) || readOptional(path.join(dir, 'proxy')) !== upstreamUrl) return 'invalid';
+    return ip;
+  } catch (_) { return 'invalid'; }
+}
+
+function gate(open, reason) {
+  if (allowed !== open || reason !== gate.reason) {
+    log('exit guard: ' + reason);
+    if (pidFile) {
+      try { fs.writeFileSync(pidFile + '.status', process.pid + ' ' + reason); }
+      catch (_) { log('cannot write exit guard status'); }
+    }
+  }
+  gate.reason = reason;
+  allowed = open;
+  if (!open) for (const client of clients) client.destroy();
+}
+
+function refreshGuard() {
+  const ip = configuredIP();
+  const now = Date.now();
+  if (ip !== expected) {
+    expected = ip;
+    generation++;
+    nextProbe = validUntil = 0;
+    gate(ip === null, ip === null ? 'disabled' : 'waiting for verification');
+  }
+  if (ip === 'invalid') return gate(false, 'blocked: invalid configuration or proxy changed');
+  if (ip === null) return;
+  if (allowed && now >= validUntil) gate(false, 'verification expired');
+  if (now < nextProbe) return;
+  nextProbe = now + 15000;
+  const token = ++generation;
+  // Resolve SOCKS destinations at the proxy, as the relay does for CONNECT.
+  const proxy = upstreamUrl.replace(/^socks5:/, 'socks5h:');
+  execFile('curl', ['-q', '-fsS', '--proxy', proxy, '--noproxy', '', '--max-time', '6',
+    'https://api.anthropic.com/cdn-cgi/trace'], { timeout: 7000, maxBuffer: 16384 },
+    (err, body) => {
+      if (token !== generation) return;
+      if (configuredIP() !== ip) return refreshGuard();
+      const match = !err && /^h=api\.anthropic\.com\r?$/m.test(body) && /^ip=([^\s]+)\r?$/m.exec(body);
+      const actual = match && net.isIP(match[1]) ? match[1] : null;
+      const ok = actual && net.isIP(actual) === net.isIP(ip) &&
+        sameAddress(ip, actual);
+      validUntil = now + 23000;
+      if (Date.now() >= validUntil) return gate(false, 'verification expired');
+      gate(Boolean(ok), !actual ? 'verification failed' :
+        ok ? 'verified ' + ip : 'blocked: expected ' + ip + ', observed ' + actual);
+    });
+}
+
+function sameAddress(a, b) {
+  if (net.isIPv4(a)) return a === b;
+  return new URL('http://[' + a + ']').hostname === new URL('http://[' + b + ']').hostname;
+}
+
+refreshGuard();
+setInterval(refreshGuard, 1000);
+
 var server = net.createServer({ pauseOnConnect: true }, function(clientSock) {
-  if (activeConnections >= MAX_CONNECTIONS) {
+  refreshGuard();
+  if (!allowed || activeConnections >= MAX_CONNECTIONS) {
     clientSock.destroy();
     return;
   }
+  clients.add(clientSock);
   activeConnections++;
-  clientSock.on('close', function() { activeConnections--; });
+  clientSock.on('close', function() { clients.delete(clientSock); activeConnections--; });
 
   // Idle timeout: only kill truly idle sockets, not active streaming ones
   clientSock.setTimeout(IDLE_TIMEOUT, function() { clientSock.destroy(); });
@@ -270,6 +351,8 @@ function handleConnect(clientSock, targetHost, targetPort, headerRest) {
         clientSock.destroy();
         return;
       }
+      if (clientSock.destroyed || !allowed) return upstreamSock.destroy();
+      clientSock.once('close', () => upstreamSock.destroy());
       clientSock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
 
       // Reset idle timeout on data activity (keeps streaming alive)
@@ -307,6 +390,7 @@ function handleConnect(clientSock, targetHost, targetPort, headerRest) {
 function handlePlainHttp(clientSock, firstLine, headerRest) {
   // For plain HTTP requests, forward directly to upstream proxy
   var sock = net.connect(upstreamPort, upstreamHost, function() {
+    if (clientSock.destroyed || !allowed) return sock.destroy();
     var authHeader = '';
     if (upstreamUser) {
       var cred = Buffer.from(upstreamUser + ':' + upstreamPass).toString('base64');
@@ -316,6 +400,7 @@ function handlePlainHttp(clientSock, firstLine, headerRest) {
     clientSock.pipe(sock);
     sock.pipe(clientSock);
   });
+  clientSock.once('close', () => sock.destroy());
   sock.on('error', function() { clientSock.destroy(); });
   clientSock.on('error', function() { sock.destroy(); });
 }
@@ -324,7 +409,10 @@ function handlePlainHttp(clientSock, firstLine, headerRest) {
 
 function writePid() {
   if (pidFile) {
-    try { fs.writeFileSync(pidFile, String(process.pid)); } catch (_) {}
+    try {
+      fs.writeFileSync(pidFile + '.guard', String(process.pid));
+      fs.writeFileSync(pidFile, String(process.pid));
+    } catch (_) { log('cannot write relay PID'); }
   }
 }
 

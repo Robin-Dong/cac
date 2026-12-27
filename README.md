@@ -125,8 +125,8 @@ cac ls                                  # = cac env ls
 | `cac env create <name> [-p proxy] [-c ver] [--clone] [--telemetry mode] [--persona preset]` | 创建环境（自动激活，`--telemetry transparent/stealth/paranoid` 控制遥测，`--persona macos-vscode/...` 用于容器） |
 | `cac env ls` | 列出环境 |
 | `cac env rm <name>` | 删除环境 |
-| `cac env set [name] <key> <value>` | 修改环境（proxy / version / telemetry / persona） |
-| `cac env check [-d]` | 验证当前环境（`-d` 显示详情） |
+| `cac env set [name] <key> <value>` | 修改环境（proxy / exit-ip / version / telemetry / persona） |
+| `cac env check [-d]` | 验证当前环境，分别显示 Claude Code（api.anthropic.com）和网页端（claude.ai）的出口 IP 与地区（`-d` 显示详情） |
 | `cac <name>` | 激活环境 |
 | **自管理** | |
 | `cac self update` | 更新 cac 自身 |
@@ -135,6 +135,21 @@ cac ls                                  # = cac env ls
 | `cac ls` | 列出环境（= `cac env ls`） |
 | `cac check` | 检查当前环境（`cac env check` 的别名） |
 | `cac -v` | 版本号 |
+
+### Claude Code 出口 IP 锁定（macOS / Linux）
+
+先用 `cac env check` 核实 Claude API 的出口。以下示例地址需要替换为你信任的公网 IP。
+
+```bash
+cac env create work -p http://127.0.0.1:8090 --exit-ip 192.0.2.1
+cac env set work exit-ip 192.0.2.1
+cac env check
+cac env set work exit-ip --remove
+```
+
+每个代理环境可单独设置一个 IPv4 或 IPv6 地址。Relay 启动时先验证，再每 15 秒经配置的代理查询 `api.anthropic.com/cdn-cgi/trace`。不匹配、超时或响应无效时，Relay 关闭现有连接并拒绝新连接，匹配后自动恢复。首次升级旧 Relay 时会中断连接。未设置时默认关闭。
+
+仅覆盖经过 CAC Relay 的流量。轮询期间可能有请求走新出口。若 Clash 按进程或每条连接分流，探测和实际流量可能使用不同出口。暂停 CAC 会绕过此保护。
 
 ### 代理格式
 
@@ -310,8 +325,8 @@ Each environment is fully isolated:
 | `cac env create <name> [-p proxy] [-c ver] [--clone] [--telemetry mode] [--persona preset]` | Create environment (auto-activates, `--telemetry transparent/stealth/paranoid` for telemetry control, `--persona macos-vscode/...` for containers) |
 | `cac env ls` | List environments |
 | `cac env rm <name>` | Remove environment |
-| `cac env set [name] <key> <value>` | Modify environment (proxy / version / telemetry / persona) |
-| `cac env check [-d]` | Verify current environment (`-d` for details) |
+| `cac env set [name] <key> <value>` | Modify environment (proxy / exit-ip / version / telemetry / persona) |
+| `cac env check [-d]` | Check environment and show separate Claude Code and Claude Web exit IPs (`-d` for details) |
 | `cac <name>` | Activate environment |
 | **Self-management** | |
 | `cac self update` | Update cac itself |
@@ -320,6 +335,10 @@ Each environment is fully isolated:
 | `cac ls` | List environments (= `cac env ls`) |
 | `cac check` | Verify environment (alias for `cac env check`) |
 | `cac -v` | Show version |
+
+### Claude Code exit IP lock (macOS / Linux)
+
+Use `--exit-ip IP` at creation or `cac env set work exit-ip IP` for an existing proxy environment. Remove with `cac env set work exit-ip --remove`. The relay verifies the Claude API route before forwarding and every 15 seconds thereafter. Failed or mismatched probes close existing connections and block new ones until verification succeeds. Only relayed traffic is covered. Requests between probes or per-connection routing can use a different exit.
 
 ### Privacy protection
 

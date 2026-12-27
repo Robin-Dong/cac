@@ -69,7 +69,7 @@ PYEOF
     if [[ -f "$CAC_DIR/bin/claude" ]]; then
         local _wrapper_ver
         _wrapper_ver=$(grep 'CAC_WRAPPER_VER=' "$CAC_DIR/bin/claude" 2>/dev/null | sed 's/.*CAC_WRAPPER_VER=//' | tr -d '[:space:]' || true)
-        if [[ "$_wrapper_ver" != "$CAC_VERSION" ]]; then
+        if [[ "$_wrapper_ver" != "$CAC_VERSION" ]] || ! grep -q "relay.pid.guard" "$CAC_DIR/bin/claude"; then
             _write_wrapper
         fi
         return 0

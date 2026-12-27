@@ -1,5 +1,20 @@
 # ── cmd: check ─────────────────────────────────────────────────
 
+# Probe the requested origin itself. A generic IP service may use another route.
+_claude_trace() {
+    local host="$1" proxy="$2"
+    local opts=()
+    [[ -z "$proxy" ]] || opts=(--proxy "$proxy" --noproxy "")
+    curl -q -fsS ${opts[@]+"${opts[@]}"} --connect-timeout 4 --max-time 8 \
+        "https://$host/cdn-cgi/trace" 2>/dev/null | node -e '
+        const lines = require("fs").readFileSync(0, "utf8").split(/\r?\n/);
+        const field = key => (lines.find(line => line.startsWith(key + "=")) || "").slice(key.length + 1);
+        const ip = field("ip"), loc = field("loc");
+        if (field("h") !== process.argv[1] || !require("net").isIP(ip)) process.exit(1);
+        console.log(ip + (/^[A-Z]{2}$/.test(loc) ? " " + loc : ""));
+    ' "$host"
+}
+
 cmd_check() {
     _require_setup
 
@@ -186,44 +201,73 @@ cmd_check() {
             echo "    $(_yellow "⚠") keychain   Trusted Device Token residual"
     fi
 
-    # ── network check (slow — streaming output) ──
-    local proxy_ip=""
-    if [[ -n "$proxy" ]]; then
-        if ! _proxy_reachable "$proxy"; then
-            echo "    $(_red "✗") proxy      unreachable"
-            problems+=("proxy unreachable: $proxy")
+    # ── network check ──
+    local route="$proxy" via_relay=false proxy_ip="" api_trace web_trace
+    if [[ -n "$proxy" ]] && _relay_is_running; then
+        local rport; rport=$(_read "$CAC_DIR/relay.port" "")
+        if [[ "$rport" =~ ^[0-9]+$ && "$(_read "$CAC_DIR/relay.proxy" "")" == "$proxy" ]]; then
+            route="http://127.0.0.1:$rport"
+            via_relay=true
+        fi
+    fi
+    local pin; pin=$(_read "$env_dir/exit_ip" "")
+    if [[ -f "$env_dir/exit_ip" ]]; then
+        echo "    · expected IP $pin (Claude API)"
+        # Diagnose the actual route even while the relay blocks client traffic.
+        route="$proxy"
+        if [[ "$via_relay" != true || "$(_read "$CAC_DIR/relay.pid.guard" "")" != "$(_read "$CAC_DIR/relay.pid" "")" ]]; then
+            problems+=("exit IP guard inactive, launch Claude to start it")
         else
-            # Fast retry with dots: each attempt adds a dot
-            local _ip_url _dots=""
-            local _urls="https://api.ip.sb/ip https://ip.3322.net https://api.ipify.org https://ipinfo.io/ip https://api.ip.sb/ip"
-            for _ip_url in $_urls; do
-                _dots="${_dots}."
-                printf "\r    · exit IP    $(_dim "detecting${_dots}")"
-                proxy_ip=$(curl --proxy "$(_curl_proxy_url "$proxy")" --connect-timeout 3 --max-time 6 "$_ip_url" 2>/dev/null || true)
-                [[ "$proxy_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && break
-                proxy_ip=""
-            done
-            # Overwrite the "detecting..." line
-            if [[ -n "$proxy_ip" ]]; then
-                printf "\r    $(_green "✓") exit IP    $(_cyan "$proxy_ip")\033[K\n"
-                # TZ vs exit IP consistency check
-                local env_tz; env_tz=$(_read "$env_dir/tz" "")
-                if [[ -n "$env_tz" ]] && [[ -n "$proxy_ip" ]]; then
-                    local ip_tz
-                    ip_tz=$(curl -s --proxy "$(_curl_proxy_url "$proxy")" --connect-timeout 5 "http://ip-api.com/json/$proxy_ip?fields=timezone" 2>/dev/null | \
-                        python3 -c "import sys,json; print(json.load(sys.stdin).get('timezone',''))" 2>/dev/null || true)
-                    if [[ -n "$ip_tz" ]] && [[ "$ip_tz" != "$env_tz" ]]; then
-                        echo "    $(_yellow "⚠") TZ        mismatch: env=$env_tz, IP=$ip_tz"
-                        problems+=("TZ mismatch: env=$env_tz vs IP=$ip_tz")
-                    fi
+            local status; status=$(cat "$CAC_DIR/relay.pid.status" 2>/dev/null || true)
+            echo "    · relay guard ${status#* }"
+            [[ "$status" == "$(_read "$CAC_DIR/relay.pid" "") verified $pin" ]] || problems+=("relay has not verified the configured IP")
+        fi
+    fi
+    if [[ -z "$proxy" && -n "${ANTHROPIC_BASE_URL:-}" ]]; then
+        echo "    $(_yellow "⚠") custom API endpoint — Claude exit IP unknown"
+        problems+=("custom API endpoint: cannot verify Claude exit IP")
+    elif [[ -n "$proxy" ]] && ! _proxy_reachable "$route"; then
+        problems+=("proxy unreachable")
+    else
+        if [[ -n "$proxy" && "$via_relay" == false && -f "$CAC_DIR/relay.js" ]]; then
+            echo "    $(_yellow "⚠") testing configured proxy without a matching active relay"
+        fi
+        [[ -z "$route" ]] || route=$(_curl_proxy_url "$route")
+        if api_trace=$(_claude_trace api.anthropic.com "$route"); then
+            proxy_ip=${api_trace%% *}
+            if [[ -n "$pin" ]] && ! node -e '
+                const norm = ip => require("net").isIPv6(ip) ? new URL("http://[" + ip + "]").hostname : ip;
+                process.exit(norm(process.argv[1]) === norm(process.argv[2]) ? 0 : 1)
+            ' -- "$pin" "$proxy_ip"; then
+                problems+=("Claude API exit IP mismatch: expected $pin, observed $proxy_ip")
+            fi
+            echo "    $(_green "✓") CC exit IP  $(_cyan "$api_trace") (api.anthropic.com)"
+        else
+            problems+=("CC exit IP unknown (api.anthropic.com)")
+        fi
+        if web_trace=$(_claude_trace claude.ai "$route"); then
+            echo "    $(_green "✓") Web exit IP $(_cyan "$web_trace") (claude.ai)"
+            if [[ -n "$proxy_ip" && "${web_trace%% *}" != "$proxy_ip" ]]; then
+                echo "    $(_yellow "⚠") Claude Code and Claude Web use different exit IPs"
+            fi
+        else
+            echo "    $(_yellow "⚠") Web exit IP unknown (claude.ai)"
+        fi
+
+        if [[ -n "$proxy_ip" && -n "$proxy" ]]; then
+            # TZ vs exit IP consistency check
+            local env_tz; env_tz=$(_read "$env_dir/tz" "")
+            if [[ -n "$env_tz" ]]; then
+                local ip_tz
+                ip_tz=$(curl -s --proxy "$route" --connect-timeout 5 --max-time 8 "http://ip-api.com/json/$proxy_ip?fields=timezone" 2>/dev/null | \
+                    python3 -c "import sys,json; print(json.load(sys.stdin).get('timezone',''))" 2>/dev/null || true)
+                if [[ -n "$ip_tz" ]] && [[ "$ip_tz" != "$env_tz" ]]; then
+                    echo "    $(_yellow "⚠") TZ        mismatch: env=$env_tz, IP=$ip_tz"
+                    problems+=("TZ mismatch: env=$env_tz vs IP=$ip_tz")
                 fi
-            else
-                printf "\r    $(_red "✗") exit IP    $(_dim "unable to verify via proxy")\033[K\n"
-                problems+=("exit IP undetected via proxy")
             fi
 
             # TUN conflict detection
-            if [[ -n "$proxy_ip" ]]; then
             local has_conflict=false
             local tun_procs="clash|mihomo|sing-box|surge|shadowrocket|v2ray|xray|hysteria|tuic|nekoray"
             local running
@@ -241,34 +285,13 @@ cmd_check() {
             fi
 
             if [[ "$has_conflict" == "true" ]]; then
-                local relay_ok=false
-                if _relay_is_running 2>/dev/null; then
-                    local rport; rport=$(_read "$CAC_DIR/relay.port" "")
-                    local relay_ip; relay_ip=$(curl --proxy "http://127.0.0.1:$rport" --connect-timeout 8 --max-time 12 https://api.ipify.org 2>/dev/null || true)
-                    [[ -n "$relay_ip" ]] && relay_ok=true
-                elif [[ -f "$CAC_DIR/relay.js" ]]; then
-                    local _test_env; _test_env=$(_current_env)
-                    if _relay_start "$_test_env" 2>/dev/null; then
-                        local rport; rport=$(_read "$CAC_DIR/relay.port" "")
-                        local relay_ip; relay_ip=$(curl --proxy "http://127.0.0.1:$rport" --connect-timeout 8 --max-time 12 https://api.ipify.org 2>/dev/null || true)
-                        _relay_stop 2>/dev/null || true
-                        [[ -n "$relay_ip" ]] && relay_ok=true
-                    fi
-                fi
-
-                if [[ "$relay_ok" == "true" ]]; then
-                    echo "    $(_green "✓") TUN        relay bypass active"
+                if [[ "$via_relay" == true ]]; then
+                    echo "    $(_green "✓") TUN        relay active"
                 else
-                    local proxy_hp; proxy_hp=$(_proxy_host_port "$proxy")
-                    local proxy_host="${proxy_hp%%:*}"
-                    echo "    $(_red "✗") TUN        conflict — add DIRECT rule for $proxy_host"
-                    problems+=("TUN conflict: add DIRECT rule for $proxy_host in proxy software")
+                    echo "    $(_yellow "⚠") TUN        detected, relay bypass unverified"
                 fi
-            fi
             fi
         fi
-    else
-        echo "    $(_green "✓") mode       API Key (no proxy)"
     fi
 
     # ── summary ──
