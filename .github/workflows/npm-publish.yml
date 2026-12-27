@@ -4,6 +4,12 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the selected version tag (branches only run tests)
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -11,6 +17,7 @@ permissions:
 jobs:
   publish:
     if: github.repository == 'Robin-Dong/cac'
+    concurrency: npm-${{ github.ref }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -24,7 +31,7 @@ jobs:
         with:
           node-version: "24"
       - name: Prepare tagged release
-        if: github.event_name == 'push'
+        if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
         shell: bash
         run: |
           set -euo pipefail
@@ -40,12 +47,13 @@ jobs:
           node --check relay.js
           bash scripts/test-socks5h-probes.sh
           bash scripts/test-claude-trace.sh
+          python3 scripts/test-relay-cleanup.py
           python3 scripts/test-exit-guard.py
           test "$(node -p 'require("./package.json").name')" = '@robindong/cac'
           npm pack --dry-run
       - name: Publish with npm trusted publishing
-        if: github.event_name == 'push'
+        if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
         run: |
           channel=latest
           if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then channel=beta; fi
-          npm publish --access public --tag "$channel"
+          npm publish --provenance --access public --tag "$channel"
