@@ -49,6 +49,7 @@ var HEARTBEAT_INTERVAL = 30000; // 30s
 var HEARTBEAT_TIMEOUT = 5000;   // 5s connect timeout
 
 function heartbeat() {
+  if (!clients.size) return; // No extra Clash connections while idle.
   var sock = net.connect({ port: upstreamPort, host: upstreamHost, timeout: HEARTBEAT_TIMEOUT });
   sock.on('connect', function() {
     if (!_upstreamHealthy) log('upstream recovered: ' + upstreamHost + ':' + upstreamPort);
@@ -157,6 +158,7 @@ function socks5Connect(targetHost, targetPort, cb) {
   });
 
   sock.on('error', function(err) { cb(err); });
+  return sock;
 }
 
 // ── HTTP CONNECT upstream ───────────────────────────────────────
@@ -194,15 +196,16 @@ function httpConnect(targetHost, targetPort, cb) {
   });
 
   sock.on('error', function(err) { cb(err); });
+  return sock;
 }
 
 // ── Connect to upstream (protocol dispatch) ─────────────────────
 
 function connectUpstream(targetHost, targetPort, cb) {
   if (isSocks5) {
-    socks5Connect(targetHost, targetPort, cb);
+    return socks5Connect(targetHost, targetPort, cb);
   } else {
-    httpConnect(targetHost, targetPort, cb);
+    return httpConnect(targetHost, targetPort, cb);
   }
 }
 
@@ -210,7 +213,22 @@ function connectUpstream(targetHost, targetPort, cb) {
 
 var MAX_CONNECTIONS = 128;
 var IDLE_TIMEOUT = 1800000; // 30 min — streaming responses can be very long
-var activeConnections = 0;
+const HANDSHAKE_TIMEOUT = 15000;
+
+// Count pending handshakes against the same budget as open tunnels.
+function trackHandshake(client, upstream) {
+  const timer = setTimeout(() => {
+    upstream.destroy();
+    client.destroy();
+  }, HANDSHAKE_TIMEOUT);
+  const done = () => clearTimeout(timer);
+  client.once('close', () => { done(); upstream.destroy(); });
+  upstream.once('close', () => {
+    done();
+    if (!client.writableEnded) client.destroy();
+  });
+  return done;
+}
 
 // The proxy address may be constant while Clash changes its outbound route.
 const path = require('path');
@@ -293,16 +311,15 @@ setInterval(refreshGuard, 1000);
 
 var server = net.createServer({ pauseOnConnect: true }, function(clientSock) {
   refreshGuard();
-  if (!allowed || activeConnections >= MAX_CONNECTIONS) {
+  if (!allowed || clients.size >= MAX_CONNECTIONS) {
     clientSock.destroy();
     return;
   }
   clients.add(clientSock);
-  activeConnections++;
-  clientSock.on('close', function() { clients.delete(clientSock); activeConnections--; });
+  clientSock.on('close', function() { clients.delete(clientSock); });
 
   // Idle timeout: only kill truly idle sockets, not active streaming ones
-  clientSock.setTimeout(IDLE_TIMEOUT, function() { clientSock.destroy(); });
+  clientSock.setTimeout(HANDSHAKE_TIMEOUT, function() { clientSock.destroy(); });
   clientSock.on('error', function() {}); // per-connection error: don't crash
   clientSock.resume();
 
@@ -345,14 +362,15 @@ function handleConnect(clientSock, targetHost, targetPort, headerRest) {
   };
 
   function doConnect(trailingData) {
-    connectUpstream(targetHost, targetPort, function(err, upstreamSock, upstreamExtra) {
+    const pending = connectUpstream(targetHost, targetPort, function(err, upstreamSock, upstreamExtra) {
+      finishHandshake();
       if (err) {
         try { clientSock.write('HTTP/1.1 502 Bad Gateway\r\n\r\n'); } catch(_) {}
         clientSock.destroy();
         return;
       }
       if (clientSock.destroyed || !allowed) return upstreamSock.destroy();
-      clientSock.once('close', () => upstreamSock.destroy());
+      clientSock.setTimeout(IDLE_TIMEOUT);
       clientSock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
 
       // Reset idle timeout on data activity (keeps streaming alive)
@@ -382,6 +400,7 @@ function handleConnect(clientSock, targetHost, targetPort, headerRest) {
       // Upstream idle timeout
       upstreamSock.setTimeout(IDLE_TIMEOUT, function() { upstreamSock.destroy(); });
     });
+    const finishHandshake = trackHandshake(clientSock, pending);
   }
 
   consumeHeaders();
@@ -391,6 +410,8 @@ function handlePlainHttp(clientSock, firstLine, headerRest) {
   // For plain HTTP requests, forward directly to upstream proxy
   var sock = net.connect(upstreamPort, upstreamHost, function() {
     if (clientSock.destroyed || !allowed) return sock.destroy();
+    finishHandshake();
+    clientSock.setTimeout(IDLE_TIMEOUT);
     var authHeader = '';
     if (upstreamUser) {
       var cred = Buffer.from(upstreamUser + ':' + upstreamPass).toString('base64');
@@ -400,7 +421,7 @@ function handlePlainHttp(clientSock, firstLine, headerRest) {
     clientSock.pipe(sock);
     sock.pipe(clientSock);
   });
-  clientSock.once('close', () => sock.destroy());
+  const finishHandshake = trackHandshake(clientSock, sock);
   sock.on('error', function() { clientSock.destroy(); });
   clientSock.on('error', function() { sock.destroy(); });
 }

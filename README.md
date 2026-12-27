@@ -1,9 +1,27 @@
+# @robindong/cac
+
+Claude Code 环境管理器，支持按环境配置代理、检查 Claude API 出口和锁定出口 IP。
+
+```bash
+npm install -g @robindong/cac
+cac --version
+```
+
+首次使用时，按本机 Clash 的 HTTP 代理端口创建环境。已有环境可直接执行最后一行。
+
+```bash
+cac env create work -p http://127.0.0.1:7890
+cac env check
+```
+
+如果已安装原版 `claude-cac`，请注意两个包都提供同名的 `cac` 命令。
+
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/logo-light.svg">
-  <img alt="cac" src="docs/images/logo-light.svg" width="200">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Robin-Dong/cac/master/docs/images/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Robin-Dong/cac/master/docs/images/logo-light.svg">
+  <img alt="cac" src="https://raw.githubusercontent.com/Robin-Dong/cac/master/docs/images/logo-light.svg" width="200">
 </picture>
 
 **Claude Code 小雨衣** — Isolate, protect, and manage your Claude Code.
