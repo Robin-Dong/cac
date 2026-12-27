@@ -211,9 +211,18 @@ function connectUpstream(targetHost, targetPort, cb) {
 
 // ── Local HTTP proxy server ─────────────────────────────────────
 
-var MAX_CONNECTIONS = 128;
+var MAX_CONNECTIONS = 512;
 var IDLE_TIMEOUT = 1800000; // 30 min — streaming responses can be very long
 const HANDSHAKE_TIMEOUT = 15000;
+
+// End a socket and destroy it once buffered writes are flushed. After its peer
+// closes, pipe() leaves it paused, so it would never see EOF on its own.
+function closeAfterFlush(sock) {
+  if (sock.destroyed) return;
+  if (sock.writableFinished) { sock.destroy(); return; }
+  sock.once('finish', () => sock.destroy());
+  if (!sock.writableEnded) sock.end();
+}
 
 // Count pending handshakes against the same budget as open tunnels.
 function trackHandshake(client, upstream) {
@@ -225,7 +234,7 @@ function trackHandshake(client, upstream) {
   client.once('close', () => { done(); upstream.destroy(); });
   upstream.once('close', () => {
     done();
-    if (!client.writableEnded) client.destroy();
+    closeAfterFlush(client);
   });
   return done;
 }
